@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.ercotsignal.daily</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/zsh</string>
+		<string>/path/to/ercot-congestion-signals/deploy/macos/run.sh</string>
+		<string>daily</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/path/to/ercot-congestion-signals/data/logs/launchd.stderr</string>
+	<key>StandardOutPath</key>
+	<string>/path/to/ercot-congestion-signals/data/logs/launchd.stdout</string>
+	<key>StartCalendarInterval</key>
+	<array>
+		<dict>
+			<key>Hour</key>
+			<integer>10</integer>
+			<key>Minute</key>
+			<integer>41</integer>
+		</dict>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/path/to/ercot-congestion-signals</string>
+</dict>
+</plist>

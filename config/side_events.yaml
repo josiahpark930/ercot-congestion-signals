@@ -1,0 +1,35 @@
+# Side project 1: event study. Pre-registered 2026-11-28, before any of its results were computed.
+#
+# Question: on days after a grid event was published (before the 09:40 CPT D-1 decision), does the
+# path's DART behave differently from other days of the same month?
+#   - mean_dart:   a shift in direction would mean the day-ahead market under-reacts (a direct edge).
+#   - large_move:  more days with an hour of |DART| >= $20 would mean risk is predictable (a width
+#                  signal a quantile model could use, even if the centre is priced).
+#   - market_loss: a higher pinball loss for the market benchmark on event days, the same idea
+#                  measured on the distribution itself.
+#
+# Never used, in any form: the lockbox (Sep 1 - Nov 24, 2026) and the final test's development
+# window (Dec 4, 2026 - Feb 28, 2027). Prices are read through the hourly view with the lockbox
+# removed, and only outcomes public before the lockbox began count in the screen.
+registered: 2026-11-28
+features_file: derived/text_features.jsonl   # point-in-time, built by the committed Stage 4/5 code
+paths: [HB_WEST->HB_NORTH, HB_SOUTH->HB_HOUSTON, HB_PAN->HB_NORTH, LZ_WEST->HB_WEST]
+events:
+  # name: [feature or sum of features, rule]
+  outage_new_zone: {features: [out_new_mw_zone_matched], rule: top_decile}   # per path, screen days
+  constraint_notice_zone: {features: [ntc_gtc_zone_14d, ntc_cmp_zone_14d], rule: at_least_one}
+  ruc_zone: {features: [hruc_zone_n], rule: at_least_one}                    # days with an hourly study only
+  grid_stress: {features: [ops_stress_new_n], rule: at_least_one}           # Watch/Advisory/Alert/EEA/OCN
+outcomes: [mean_dart, large_move, market_loss]
+large_move_usd: 20
+min_event_days: 10            # fewer: reported as "too few events", still counted in the correction
+effect: month_stratified      # mean over event days of (outcome - mean of same-month non-event days)
+bootstrap: {reps: 2000, block_days: 7, seed: 11}
+screen:
+  window: {start: 2025-12-07, end: 2026-08-31}
+  alpha: 0.05                 # Bonferroni over every event x path x outcome (48 tests)
+confirm:
+  # Only (event, path, outcome) combinations that pass the screen are tested, once, on new data:
+  window: {start: 2027-03-01, end: 2027-05-31}
+  earliest_run: 2027-06-02
+  alpha: 0.05                 # Holm over the combinations carried forward; same sign as the screen

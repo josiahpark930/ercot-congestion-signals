@@ -1,0 +1,233 @@
+# Every tunable lives here. Secrets come from .env (see .env.example).
+data_dir: data
+study_start: 2025-12-05        # RTC+B go-live
+listing_start: 2025-12-03      # margin so D-1/D-2 inputs exist for the first study day
+lockbox: {start: 2026-09-01, end: 2026-11-24}
+
+decision:
+  time: "09:40"                # CPT on D-1; data strictly before this
+  deadline: "10:00"
+  lead_days: 1
+
+http:
+  min_interval_s: 2.1          # ERCOT's limit is believed to be 30 req/min (unverified)
+  max_retries: 6
+  timeout_s: 120
+  bulk_docs: 400
+
+max_plausible_lift_hours: 6    # availability lift beyond this means a bad post time: stop
+
+ops_pages: "https://www.ercot.com/services/comm/mkt_notices/opsmessages"
+
+# UTC spans where Operations Messages are unrecoverable. Missing, not "no messages".
+text_gaps:
+  - {start: "2026-03-14T09:05:57Z", end: "2026-04-01T05:00:00Z"}
+  - {start: "2026-04-21T13:30:44Z", end: "2026-05-01T05:00:00Z"}
+  - {start: "2026-05-25T00:17:30Z", end: "2026-06-01T05:00:00Z"}
+
+sources:
+  load_fcst_wz:  {emil_id: NP3-565-CD, parser: load_model}
+  load_fcst_fz:  {emil_id: NP3-560-CD, parser: load_wide}
+  load_fcst_wz_inuse: {emil_id: NP3-561-CD, parser: raw_only}   # redundant with NP3-565 in-use rows
+  wind_region:   {emil_id: NP4-742-CD, parser: renewables}
+  solar_region:  {emil_id: NP4-745-CD, parser: renewables}
+  wind_system:   {emil_id: NP4-732-CD, parser: raw_only}
+  solar_system:  {emil_id: NP4-737-CD, parser: raw_only}
+  outage_cap:    {emil_id: NP3-233-CD, parser: raw_only}        # v2 feature; no DST flag in the file
+  dam_spp:       {emil_id: NP4-190-CD, parser: dam_spp}
+  rt_spp:        {emil_id: NP6-905-CD, parser: rt_spp}
+  dam_spp_corr:  {emil_id: NP4-196-M, parser: dam_spp_corr, target: dam_spp, name_regex: "_DAM_SPP_.*csv"}
+  rt_spp_corr:   {emil_id: NP4-197-M, parser: rt_spp_corr, target: rt_spp, name_regex: "_RTM_SPP_.*csv"}
+  dam_shadow:    {emil_id: NP4-191-CD, parser: dam_shadow}
+  sced_shadow:   {emil_id: NP6-86-CD, parser: sced_shadow}
+  outages:       {emil_id: NP1-346-ER, parser: outages_xlsx}
+  # ERCOT's own RUC studies of active and binding transmission constraints: the best public proxy
+  # for expected congestion (transmission outages themselves are not public). History: hourly from
+  # 2026-04-30, weekly from 2026-10-30 (all ERCOT's archive still held when first collected).
+  ruc_constraints_weekly: {emil_id: NP5-753-CD, parser: ruc}
+  ruc_constraints_hourly: {emil_id: NP5-755-CD, parser: ruc}
+
+dq:
+  - {source: load_fcst_wz, series: load_forecast, locations: [SystemTotal, West, FarWest],
+     window: delivery_day, max_age_min: 130, min: 0, max: 130000}
+  - {source: load_fcst_fz, series: load_forecast, locations: [SystemTotal, West, North, Houston, South],
+     window: delivery_day, max_age_min: 130, min: 0, max: 130000}
+  - {source: wind_region, series: STWPF, locations: [SYSTEM_WIDE, WEST, PANHANDLE],
+     window: delivery_day, max_age_min: 130, min: 0, max: 60000}
+  - {source: solar_region, series: STPPF, locations: [SYSTEM_WIDE, FarWest],
+     window: delivery_day, max_age_min: 130, min: 0, max: 80000}
+  - {source: dam_spp, series: spp, locations: [HB_WEST, HB_NORTH, HB_HOUSTON, HB_SOUTH, HB_PAN, LZ_WEST],
+     window: prior_day, max_age_min: 1500, min: -1000, max: 10000}
+  - {source: rt_spp, series: spp, locations: [HB_WEST, HB_NORTH, HB_HOUSTON, HB_SOUTH, HB_PAN, LZ_WEST],
+     window: two_days_prior, interval_min: 15, max_missing: 1, max_age_min: 45, min: -5000, max: 20000}
+  # Real values reached 28,947 on 2026-01-26.
+  - {source: dam_shadow, series: shadow_price, window: none, max_age_min: 1500, min: -1, max: 100000}
+  # SCED files can be absent when nothing binds, so warn only.
+  - {source: sced_shadow, series: shadow_price, window: none, max_age_min: 240, min: -1, max: 20000, severity: warn}
+
+# ---- Stage 2: targets, benchmarks, path selection ----------------------------------------
+# Thresholds below were fixed before any DART value was examined.
+stage2:
+  train: {start: 2025-12-05, end: 2026-04-30}   # selection sees these delivery days only
+  mvp_path: {source: HB_WEST, sink: HB_NORTH}
+  candidates:                                    # spread = sink - source
+    - {source: HB_WEST, sink: HB_NORTH}
+    - {source: HB_PAN, sink: HB_NORTH}
+    - {source: HB_SOUTH, sink: HB_HOUSTON}
+    - {source: LZ_WEST, sink: HB_WEST}
+  resource_nodes:
+    sink: HB_NORTH
+    west_reference: {source: HB_WEST, sink: HB_NORTH}
+    min_west_corr: 0.8         # corr of DA (node - sink) with DA (HB_WEST - HB_NORTH): "a West node"
+    shortlist: 2               # the spec's "1-2 congested West resource nodes"
+  large_move_usd: 20           # |DART| at or above this in any hour makes a large-move day
+  min_large_move_days: 30
+  min_coverage: 0.99           # share of train hours with DA and all four RT intervals at both ends
+  min_constraint_link: 0.5     # share of large-move hours in which one of the path's top-3 constraints binds
+  cluster_corr: 0.7            # paths whose hourly DART correlates above this are one cluster
+  max_core_paths: 4
+  frozen_paths_file: config/paths.yaml
+
+scarcity:
+  hubs: [HB_NORTH, HB_WEST]
+  thresholds_usd: [50, 100]    # label: RT hub - DA hub > X
+  percentile: 0.95             # label: RT hub above its trailing hour-of-day percentile
+  percentile_window_days: 90
+
+benchmarks:
+  quantiles: [0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95]
+  climatology_min_days: 14     # below this, hour x month falls back to the trailing window
+  fallback_window_days: 60
+
+trial_log: data/trials.jsonl
+
+# ---- Stage 3: fundamentals model ---------------------------------------------------------
+stage3:
+  first_feature_day: 2025-12-07      # lags need two prior study days
+  evaluation_end: 2026-08-31         # last walk-forward day; must precede the lockbox
+  test_months: ["2026-05", "2026-06", "2026-07", "2026-08"]
+  purge_days: 2                      # training days end this many days before a fold starts
+  revision_hours: 24                 # forecast revision = now vs this many hours earlier
+  sced_lookback_hours: 6
+  tail_usd: 20                       # two-part model event: DART >= +X or <= -X
+  holidays: [2025-12-25, 2026-01-01, 2026-05-25, 2026-07-04, 2026-09-07, 2026-11-26, 2026-12-25]
+  seed: 20260501
+  lgbm:
+    n_estimators: 300
+    learning_rate: 0.03
+    num_leaves: 15
+    min_child_samples: 50
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.8
+    reg_lambda: 1.0
+  qrf: {n_estimators: 150, min_samples_leaf: 20, max_features: 0.5}
+  ridge_alpha: 10.0
+  # Signs justified physically for scarcity only: more net load / less renewables -> scarcer.
+  scarcity_monotone: {netload_sys: 1, load_sys: 1, wind_sys: -1, solar_sys: -1}
+
+# ---- Stage 4: text features ---------------------------------------------------------------
+stage4:
+  extractor: rules                   # "rules" (free, src/ercot_signal/rules.py) or "llm" (paid API, below)
+  llm:
+    model: claude-haiku-5-5          # pinned; the model id is part of every cache key
+    prompt_version: ops-v1
+    max_tokens: 1024
+    price_in_per_mtok: 0.10          # USD, prompts under 100K tokens
+    price_out_per_mtok: 0.50
+    run_cap_usd: 10                  # one extraction run stops before exceeding this
+    monthly_cap_usd: 50              # all runs in a calendar month (UTC)
+  embedding:
+    model: sentence-transformers/all-MiniLM-L6-v2
+    pca_components: 8                # PCA fitted on training-fold items only
+  lookback_hours: 24
+  decay_hours: 12
+  gold: {n: 100, seed: 7}            # sampled from the Stage 2 training window only
+  # Zones each path is exposed to (for zone-matched counts). Outage resources are placed in the
+  # hub zone whose DA basis their price node tracks best on the training window.
+  path_zones:
+    HB_WEST->HB_NORTH: [West, FarWest, North]
+    HB_SOUTH->HB_HOUSTON: [South, Houston, Coast]
+    HB_PAN->HB_NORTH: [Panhandle, North]
+    LZ_WEST->HB_WEST: [West, FarWest]
+    ELMCRK_RN->HB_NORTH: [West, FarWest, North]
+    HB_NORTH: [systemwide]
+    HB_WEST: [systemwide, West, FarWest]
+
+# ---- Stage 5: ablation and gate G1 (fixed 2026-11-28, before any Stage 5 result) ------------
+stage5:
+  variants: [fundamentals, plus_a, plus_b, plus_ab]
+  augmented: plus_ab           # the one variant the gate judges, chosen in advance
+  bootstrap: {reps: 2000, block_days: 7, seed: 11, ci: 0.95}   # circular day-block bootstrap
+  dm_lag_days: 7               # Newey-West lag for Diebold-Mariano on daily loss differences
+  placebo: {min_shift_days: 3, seed: 13}   # each day gets text from another day of the same month
+  permutation_seed: 17
+  g1:
+    core_paths: [HB_WEST->HB_NORTH, HB_SOUTH->HB_HOUSTON, HB_PAN->HB_NORTH, LZ_WEST->HB_WEST]
+    min_paths: 3               # "most core paths" = at least 3 of 4
+    # spec:   augmented pinball skill vs RT=DA has CI lower bound > 0, and the placebo's gain over
+    #         fundamentals has CI lower bound <= 0 ("the placebo removes the gain").
+    # strict: spec, plus augmented skill vs market_dist CI lower bound > 0 and the text gain over
+    #         fundamentals CI lower bound > 0, each on min_paths core paths.
+
+# ---- Stage 5b: market-anchored rethink and gate G1' (fixed 2026-11-28, before any 5b result) ---
+stage5b:
+  # Each quantile model starts from the market distribution (climatology re-centred on 0) and
+  # learns only the shift; heavier damping than Stage 3 so that "no signal" means "stay at market".
+  lgbm:
+    n_estimators: 150
+    learning_rate: 0.02
+    num_leaves: 7
+    min_child_samples: 100
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.8
+    reg_lambda: 5.0
+  dev_months: ["2026-02", "2026-03", "2026-04"]      # never used to score a model before
+  lockbox_months: ["2026-09", "2026-10", "2026-11"]  # Nov runs to lockbox.end; opened once
+  # The lockbox is opened only if the design passes G1' on the development months; otherwise
+  # results are reported and the lockbox stays closed pending a decision.
+  open_lockbox_only_if_dev_passes: true
+  # G1' (both windows): on at least g1.min_paths of the g1.core_paths, anchored plus_ab beats
+  # market_dist (CI lower bound > 0), beats anchored fundamentals (CI lower bound > 0), and the
+  # anchored placebo's gain over anchored fundamentals has CI lower bound <= 0.
+
+# ---- Final test: pre-registered 2026-11-28, before any data after 2026-11-27 exists -------------
+# Amended 2026-11-28 (same day, still before any post-Nov-27 data): two looks instead of one.
+# Procedure (fixed now; the code that runs it must follow it exactly):
+#  1. Development check, in up to two pre-registered looks (each run no earlier than its earliest_run):
+#     - one model per variant, trained once on delivery days study_start..dev.train_end
+#       (no lockbox day is ever used: not as a training row, a price lag, a benchmark/climatology
+#       history day, nor a scarcity-percentile history day);
+#     - tested on dev.test_start..look.test_end with no retraining;
+#     - test_start is 9 days after lockbox.end so that 7-9-day price lags never reach the lockbox.
+#     - G1' at each look: "beats market_dist" and "text gain" need the CI at look.gate_ci to have a
+#       lower bound > 0; "placebo gain vanishes" always uses the stage5 bootstrap CI (95%), so the
+#       wider interim interval never makes the placebo condition easier.
+#     - The interim look is stricter (99%) so that two looks keep the chance of a false pass near
+#       the single-look level (about 3% instead of 2.5%).
+#     - If the interim look passes, the final look is not run and the lockbox may be opened.
+#       If it fails, nothing changes: same code and configuration go to the final look.
+#       The interim look may not run after the final look.
+#  2. Only if gate G1' passes on a development look: open the lockbox once and run the expanding
+#     monthly walk-forward on lockbox.months (G1' at the stage5 bootstrap CI).
+#  3. G1' on the lockbox is the final verdict for the text layer; no tuning after any look.
+#  4. "Same code and configuration" means the modelling code (final.py and every package module it
+#     imports, plus config/paths.yaml) and the modelling config sections (lockbox.MODEL_CONFIG).
+#     Collection and reporting code (archiver, parsers, data-quality gate, CLI, briefing) and
+#     collection settings may change between looks; every change stays in git history.
+final_test:
+  registered: 2026-11-28
+  amended: 2026-11-28
+  model: anchored                  # stage5b.lgbm settings and market_dist anchor
+  variants: [fundamentals, plus_a, plus_b, plus_ab]   # plus the placebo; plus_ab is judged
+  part_a: [outages, ops_messages_rules, market_notices, ruc_hourly, ruc_weekly]
+  part_b: embeddings
+  dev:
+    train_end: 2026-08-31
+    test_start: 2026-12-04
+  looks:
+    - {name: interim, test_end: 2027-01-15, earliest_run: 2027-01-17, gate_ci: 0.99}
+    - {name: final, test_end: 2027-02-28, earliest_run: 2027-03-02, gate_ci: 0.95}
+  lockbox_months: ["2026-09", "2026-10", "2026-11"]
+  open_lockbox_only_if_dev_passes: true

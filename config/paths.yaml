@@ -1,0 +1,48 @@
+# Frozen by `ercot-signal select-paths`. Do not edit by hand.
+frozen: true
+frozen_at: '2026-11-27T22:13:03+00:00'
+train:
+  start: '2025-12-05'
+  end: '2026-04-30'
+rules:
+  train:
+    start: '2025-12-05'
+    end: '2026-04-30'
+  mvp_path:
+    source: HB_WEST
+    sink: HB_NORTH
+  candidates:
+  - source: HB_WEST
+    sink: HB_NORTH
+  - source: HB_PAN
+    sink: HB_NORTH
+  - source: HB_SOUTH
+    sink: HB_HOUSTON
+  - source: LZ_WEST
+    sink: HB_WEST
+  resource_nodes:
+    sink: HB_NORTH
+    west_reference:
+      source: HB_WEST
+      sink: HB_NORTH
+    min_west_corr: 0.8
+    shortlist: 2
+  large_move_usd: 20.0
+  min_large_move_days: 30
+  min_coverage: 0.99
+  min_constraint_link: 0.5
+  cluster_corr: 0.7
+  max_core_paths: 4
+core:
+- source: HB_WEST
+  sink: HB_NORTH
+- source: HB_SOUTH
+  sink: HB_HOUSTON
+- source: HB_PAN
+  sink: HB_NORTH
+- source: LZ_WEST
+  sink: HB_WEST
+resource_node:
+  source: ELMCRK_RN
+  sink: HB_NORTH
+hash: 6ac9ff8fcd3b8943

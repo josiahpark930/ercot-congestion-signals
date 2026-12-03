@@ -1,0 +1,9 @@
+# Runs on a host whose clock may be UTC. CRON_TZ handles DST on cronie (RHEL/Fedora/Arch);
+# on Debian/Ubuntu set the host timezone to America/Chicago instead.
+CRON_TZ=America/Chicago
+APP=/opt/ercot-signal
+# Hourly archive at HH:02 (text statuses are only known from when we look).
+2 0-8,10-23 * * * cd $APP && flock -w 600 /tmp/ercot.lock .venv/bin/ercot-signal archive >> data/cron.log 2>&1
+# Pre-decision: capture text and forecasts just before, then gate just after, the 09:40 cut.
+32 9 * * * cd $APP && flock -w 600 /tmp/ercot.lock .venv/bin/ercot-signal archive >> data/cron.log 2>&1
+41 9 * * * cd $APP && flock -w 600 /tmp/ercot.lock .venv/bin/ercot-signal daily >> data/cron.log 2>&1

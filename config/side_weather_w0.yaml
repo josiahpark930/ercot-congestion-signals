@@ -1,0 +1,41 @@
+# Side project 2, step W0: ERCOT's own forecast uncertainty. Pre-registered 2026-11-28, before any of
+# its features or results were computed.
+#
+# Question: does how uncertain ERCOT's own renewable forecasts are (the gap between its central
+# and cautious P80 forecasts, and how wrong its recent forecasts were) improve the market-anchored
+# DART quantile model beyond the fundamentals features?
+#
+# Never used, in any form: the lockbox (Sep 1 - Nov 24, 2026) and the final test's development
+# window (Dec 4, 2026 - Feb 28, 2027). Prices are read with the lockbox removed.
+registered: 2026-11-28
+features:
+  # All as of the decision time (09:40 CPT on D-1), latest vintage published before it.
+  gap:            # central minus P80 (MW): hourly for D, plus the day's mean
+    wind: {central: STWPF, cautious: WGRPP, regions: [SYSTEM_WIDE, WEST, PANHANDLE, SOUTH, COASTAL, NORTH]}
+    solar: {central: STPPF, cautious: PVGRPP, regions: [SYSTEM_WIDE, FarWest]}
+  recent_error:   # actual generation minus the forecast that stood at that day's decision time
+    days: 7       # the 7 most recent of D-8..D-1 with >= 20 hours of actuals published before the decision
+    wind: {forecast: STWPF, regions: [system, WEST]}   # system = sum of the five regions
+    solar: {forecast: STPPF, regions: [system, FarWest]}
+    stats: [mae, bias]
+model: anchored              # stage5b.lgbm settings and the market_dist anchor, unchanged
+fundamentals_file: derived/features.jsonl   # Stage 3 features, built by the committed code
+variants: [fundamentals, plus_w0, placebo_w0]   # placebo: W0 features of a random day 3-33 days earlier
+screen:
+  folds: stage3              # expanding monthly walk-forward on stage3.test_months (May-Aug 2026)
+  outcomes_known_before: lockbox_start
+  gate:
+    # On at least 3 of the 4 core paths (stage5.g1.core_paths), with the stage5 bootstrap (95%):
+    #  - plus_w0 beats anchored fundamentals (skill CI lower bound > 0), and
+    #  - the placebo's gain over fundamentals vanishes (CI lower bound <= 0).
+    min_paths: 3
+confirm:
+  # Only if the screen passes: one model per variant trained once on delivery days through
+  # 2026-08-31, tested on Mar 1 - May 31, 2027 with no retraining; same gate; run once.
+  train_end: 2026-08-31
+  window: {start: 2027-03-01, end: 2027-05-31}
+  earliest_run: 2027-06-02
+cleanup:
+  # If the step is dropped, these derived files may be deleted (`ercot-signal side-clean w0 --yes`).
+  # The registration, report and trial-log entry are kept as the record.
+  files: [derived/side_w0_features.jsonl, derived/side_w0_scores.json]

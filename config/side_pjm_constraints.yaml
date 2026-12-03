@@ -1,0 +1,104 @@
+# Side project 4: the constraint-binding design on PJM. Pre-registered 2026-11-30, before any PJM
+# outcome data was fetched or seen. Only Data Miner 2 feed definitions (field names, history, posting
+# schedules) were read to write it. Scope and reasoning: docs/side_cross_market.md.
+#
+# Question: at 09:30 EPT on D-1, can the probability that a PJM transmission constraint binds in real
+# time on D be forecast better than its own recent binding rate, using the ERCOT design adapted only
+# where PJM's publication schedule forces it?
+#
+# PJM data is for internal use (Data Miner 2 terms): raw data and per-constraint tables stay in this
+# private repository.
+registered: 2026-11-30
+market: PJM
+timezone: America/New_York          # all days are EPT calendar days
+decision: {time: "09:30", lead_days: 1}
+feeds:
+  rt: rt_marginal_value             # monitored facility, contingency facility, shadow price, by interval
+  da: da_marginal_value
+  load: load_frcstd_hist            # forecasts with "evaluated at" (creation) times
+fetch:
+  # Everything needed for the screen and nothing after it. 2025 is fetched only if the screen passes.
+  start: 2021-12-01                 # 30+ days of history before the first row
+  end: 2024-12-31
+posting_rules:
+  # These feeds carry no publication time, so availability is fixed here, conservatively.
+  rt: day X is known from 12:00 EPT on the first PJM business day after X
+  da: day X is known from 14:00 EPT on X-1
+  load: a forecast is known from 30 minutes after its evaluated-at time
+  business_days: Monday-Friday except NERC holidays (New Year's, Memorial Day, Independence Day,
+    Labor Day, Thanksgiving, Christmas; a holiday falling on Sunday is observed on Monday)
+  revisions: the feeds are read as fetched; later corrections to past rows cannot be undone and are
+    a known small leak, the same for the model and the baselines
+constraint_id: monitored facility, all contingencies together; renamed facilities are not merged
+binds: a feed row for the constraint with shadow price != 0 in an interval starting on that day
+universe:
+  select_window: {start: 2022-01-01, end: 2022-12-31}
+  top_n: 20                         # by number of days bound in real time in the window
+target: binds_rt                    # 1 if the constraint binds in real time on D
+features:
+  rt:
+    # "known days": days before D whose RT data is known at the decision under the rule above
+    - lag_last_known               # days from the last known day to D (3 on most days, more after weekends)
+    - bound_last_known             # bound on the last known day
+    - hours_last_known             # distinct hours bound on the last known day
+    - rate_7d                      # share of the 7 most recent known days it bound
+    - rate_30d                     # share of the 30 most recent known days it bound
+    - days_since_bound             # from D back to the last known day it bound; 60 if none in 60 days
+    - max_abs_shadow_7d            # largest |shadow price| over the 7 most recent known days
+  da: [hours_bound_d1, max_abs_shadow_d1]     # DA results for D-1
+  load:
+    # day mean and max of the forecast for D, from the latest forecast known at the decision, for the
+    # RTO total and the Mid-Atlantic, Southern and Western regions (NaN if an area is missing)
+    # Amended 2026-11-30, before any PJM data was fetched (amendment A1 below): the areas first listed
+    # here came from the 7-day feed, which load_frcstd_hist does not use.
+    areas: [RTO, MIDATL, DOM, WEST]
+    west: [AEP, APS, ATSI, COMED, DAY, DUQ]   # WEST = their sum from one snapshot; NaN unless all six
+  calendar: [month, dow]
+  id: constraint_code              # position in the universe list
+  dropped: wind and solar forecasts (30-day retention); RUC (no PJM equivalent); D-1 so far (not posted)
+model: {kind: lgbm_binary, params: stage3.lgbm, seed: stage3.seed}   # same settings as ERCOT, no tuning
+baselines:
+  recent: rate_7d                  # THE baseline
+  climatology: training base rate of the constraint in the fold's training rows
+reference_not_baseline: da_binds_d # DA result for D, posted after the decision
+screen:
+  rows: {start: 2022-01-01, end: 2024-12-31}
+  folds: monthly expanding walk-forward; test months 2023-01 to 2024-12; each trains on all rows
+    before its month whose outcome was posted (RT rule) by the decision for its first day (A1)
+  metric: brier                    # also reported: PR-AUC, per-constraint Brier skill
+  bootstrap: {reps: 2000, block_days: 7, seed: 11, ci: 0.95}   # on daily Brier summed over constraints
+  gate: pooled Brier skill of the model vs the recent baseline has CI lower bound > 0
+  reading: a pass shows the design travels to PJM; a fail may come from PJM's posting schedule
+    (no D-1 information) rather than the idea, and the report says so
+confirm:
+  requires: the screen passed
+  window: {start: 2025-01-01, end: 2025-12-31}
+  fetch: {start: 2024-12-01, end: 2025-12-31}  # fetched only after the screen passes
+  universe: same 20 as the screen
+  train: {start: 2022-01-01, end: 2024-12-31}  # trained once on every screen row whose outcome was
+                                               # posted by the decision for 2025-01-01 (A1)
+  retrain: never
+  gate: same as the screen
+amendments:
+  A1:
+    date: 2026-11-30
+    before_data: true   # written after the fetch code and before any PJM data row was fetched or seen
+    why: Reading PJM's Data Miner 2 API guide (field lists) while writing the screen code showed the
+      historical load feed's areas are AEP, APS, ATSI, COMED, DAY, DOM, DUQ, MIDATL and RTO, so the
+      registered areas would all have been missing. Writing the screen also needed details the
+      registration left open; each is fixed here as the least flexible choice.
+    changes:
+      - load areas mapped to the feed (RTO total; MIDATL; DOM is PJM's Southern region; WEST is the
+        sum of the western zones the feed has, AEP, APS, ATSI, COMED, DAY, DUQ; DEOK and EKPC are absent)
+      - fold and confirmation training use only rows whose outcome was posted (RT rule) by the first
+        test decision, the purpose ERCOT's purge served; a subset of "all rows before"
+      - an EPT day with no RT row for any constraint is a data gap, not a known day, and no row
+        for D is scored; a day with no DA row for any constraint makes the DA features NaN
+      - rate_7d and rate_30d are NaN with fewer than 3 known days among the 60 days before D
+        (as in ERCOT); known days are searched back 60 days
+      - the DA reference for D counts as 0 when D has no DA rows; the number of such days is reported
+      - the screen runs once: it refuses if its scores file exists
+cleanup:
+  dirs: [derived/pjm]
+  files: [derived/side_pjm_rows.jsonl, derived/side_pjm_scores.json,
+          derived/side_pjm_confirm_rows.jsonl, derived/side_pjm_confirm_scores.json]

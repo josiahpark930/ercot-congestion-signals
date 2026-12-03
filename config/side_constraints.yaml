@@ -1,0 +1,50 @@
+# Side project 3: which transmission constraints bind tomorrow. Pre-registered 2026-11-28, before any of
+# its features or results were computed (only the training-window binding counts below were looked at,
+# to choose the universe).
+#
+# Question: at the 09:40 CPT decision on D-1, can the probability that a constraint binds in real time
+# (SCED) on D be forecast better than its own recent binding rate?
+#
+# Never used, in any form: the lockbox (Sep 1 - Nov 24, 2026) and the final test's development window.
+# Every input is read through AsOf at the decision time; outcomes count only if published before the
+# lockbox began.
+registered: 2026-11-28
+universe:
+  # The constraints (first part of the SCED location: constraint name, all contingencies together)
+  # binding on the most delivery days in the Stage 2 selection window Dec 5, 2025 - Apr 30, 2026.
+  select_window: {start: 2025-12-05, end: 2026-04-30}
+  top_n: 20
+target: binds_rt              # 1 if any SCED interval on D (CPT) has shadow price > 0 for the constraint
+features:
+  sced: [share_d1_so_far, bound_d2, share_d2, rate_7d, rate_30d, days_since_bound, max_shadow_7d]
+  dam: [hours_bound_d1, max_shadow_d1]         # DAM results for D-1, published on D-2
+  ruc: [hours_in_latest_hourly_study]          # NaN before the hourly study began (2026-04-30)
+  system: [wind_west, wind_pan, wind_south, wind_coastal, solar_sys, solar_farwest, load_sys, netload_sys]
+  # system forecasts: day mean and max for D, from the Stage 3 fundamentals rows (point-in-time)
+  calendar: [month, dow]
+  id: constraint_code                          # integer code of the constraint
+model: {kind: lgbm_binary, params: stage3.lgbm, seed: stage3.seed}   # one pooled model over the universe
+baselines:
+  recent: rate_7d             # share of the 7 most recent fully known days (D-8..D-2) it bound: THE baseline
+  climatology: training base rate of the constraint in the fold's training days
+reference_not_baseline: dam_binds_d            # DAM for D, posted ~12:30 on D-1, after the decision
+screen:
+  folds: stage3               # expanding monthly walk-forward on May-Aug 2026; test days end 2026-08-30
+  metric: brier               # also reported: PR-AUC, per-constraint Brier skill
+  bootstrap: {reps: 2000, block_days: 7, seed: 11, ci: 0.95}   # on daily Brier summed over constraints
+  gate: pooled Brier skill of the model vs the recent baseline has CI lower bound > 0
+confirm:
+  # Amended 2026-11-28, after the screen and before any confirmation data exists: how the model is
+  # trained was not stated above. Fixed now as the least flexible choice:
+  window: {start: 2027-03-01, end: 2027-05-31}
+  earliest_run: 2027-06-02
+  requires_final_test_concluded: true   # its 30-day histories reach into Feb 2027
+  universe: same 20 as the screen       # recomputed from select_window, which is deterministic
+  train: {start: 2025-12-07, end: 2026-08-30}   # the screen's rows, outcomes published before the lockbox
+  retrain: never                        # one model, same features and stage3.lgbm settings
+  outcomes_published_before: the run    # test-window outcomes as published when the run starts
+  gate: same as the screen (pooled Brier skill vs the recent 7-day rate, 95% CI lower bound > 0)
+cleanup:
+  files: [derived/side_constraints_rows.jsonl, derived/side_constraints_scores.json,
+          derived/side_constraints_confirm_train.jsonl, derived/side_constraints_confirm_test.jsonl,
+          derived/side_constraints_confirm_fund.jsonl, derived/side_constraints_confirm_scores.json]

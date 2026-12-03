@@ -1,0 +1,29 @@
+# Side project 2, confirmation: one pooled test of the combined weather layer (W0 + W1) on new data.
+# Pre-registered 2026-11-28, after the W0 and W1 screens (both failed their per-path gates) and
+# before any data for the test window exists. This is a new hypothesis: the screens are not evidence.
+#
+# Hypothesis: W0 and W1 together give a small gain on every core path that the per-path screens
+# were too weak to show, so the gain shows up pooled over the core paths.
+# Power caveat, stated in advance: a ~2% effect on ~92 test days may well come out inconclusive.
+registered: 2026-11-28
+features: [w0, w1]           # exactly as registered in side_weather_w0.yaml and side_weather_w1.yaml
+model: anchored              # stage5b.lgbm settings and market_dist anchor, unchanged
+fundamentals: built by features.build with the lockbox excluded (fresh file for train and test days)
+variants: [fundamentals, plus_weather, placebo_weather]   # placebo: W0+W1 of a random day 3-33 days earlier
+train: {start: 2025-12-07, end: 2026-08-31}   # one model per variant, trained once, targets public before the lockbox
+test: {start: 2027-03-01, end: 2027-05-31}    # no retraining
+earliest_run: 2027-06-02
+requires_final_test_concluded: true   # the final look has run, or the interim look passed
+# Lockbox delivery days stay out of every price read and are never downloaded. After the final test
+# has concluded, Dec 4, 2026 - Feb 28, 2027 may serve as price-lag and benchmark history only.
+gate:
+  # Primary (the only pass/fail): pooled pinball skill of plus_weather vs fundamentals over the 4 core
+  # paths (daily losses summed over paths, 7-day circular block bootstrap, 95%), CI lower bound > 0,
+  # and the placebo's pooled skill vs fundamentals has CI lower bound <= 0.
+  pooled_over: core_paths
+  ci: 0.95
+# Reported, not gated: per-path skill, skill vs market_dist, 90% coverage.
+cleanup:
+  files: [derived/side_confirm_features.jsonl, derived/side_confirm_w0.jsonl,
+          derived/side_confirm_w1.jsonl, derived/side_confirm_scores.json]
+  dirs: [weather/gefs]

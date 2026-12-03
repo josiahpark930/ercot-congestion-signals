@@ -1,0 +1,56 @@
+# Side project 2, step W1: NOAA GEFS ensemble mean and spread. Pre-registered 2026-11-28, before any
+# GEFS data for the screen window was downloaded and before any result.
+#
+# Question: does the weather ensemble's mean and, above all, its spread (how much the 31 members
+# disagree about tomorrow) improve the market-anchored DART quantile model beyond fundamentals?
+#
+# Never used, in any form: the lockbox (Sep 1 - Nov 24, 2026) and the final test's development
+# window (Dec 4, 2026 - Feb 28, 2027). No weather is downloaded for those delivery days.
+registered: 2026-11-28
+source:
+  bucket: https://noaa-gefs-pds.s3.amazonaws.com
+  product: pgrb2ap5          # 0.5 degree primary fields
+  files: [geavg, gespr]      # ensemble mean and ensemble standard deviation
+  runs: ["06", "00"]         # D-1's 06z run; 00z of D-1 if 06z was not posted before the decision
+  posted: s3_last_modified   # a run counts only if its index files were posted before the decision
+  steps: "3-hourly leads covering D's 24 hours (06z: f024..f048; 00z: f030..f054)"
+  fields:
+    - {name: TMP, level: 2 m above ground}
+    - {name: UGRD, level: 10 m above ground}
+    - {name: VGRD, level: 10 m above ground}
+    - {name: TCDC, level: entire atmosphere}
+    - {name: DSWRF, level: surface}
+zones:                        # lat_min, lat_max, lon_min, lon_max (degrees east of -180..180)
+  West:      [30.0, 33.5, -104.0, -99.5]
+  Panhandle: [33.5, 36.5, -103.0, -100.0]
+  North:     [32.0, 34.0, -99.5, -96.0]
+  South:     [26.0, 29.5, -100.0, -97.0]
+  Coastal:   [27.0, 30.0, -97.5, -94.0]
+  Houston:   [29.0, 30.5, -96.0, -94.5]
+  FarWest:   [30.0, 32.5, -104.5, -101.0]
+features:
+  # Per delivery hour (nearest 3-hourly step) and as the day's mean, zone averages of:
+  wind: {zones: [West, Panhandle, North, South, Coastal]}     # mean speed from mean U,V; spread sqrt(sdU^2+sdV^2)
+  temperature: {zones: [North, Houston, South, West]}         # mean and spread
+  solar: {zones: [FarWest, North]}                            # DSWRF and cloud cover, mean and spread
+  # How the ensemble disagrees with ERCOT's own forecast is left to the model: the fundamentals already
+  # carry ERCOT's wind, solar and load forecasts for the same hours.
+model: anchored               # stage5b.lgbm settings and the market_dist anchor, unchanged
+fundamentals_file: derived/features.jsonl
+variants: [fundamentals, plus_w1, placebo_w1]   # placebo: W1 features of a random day 3-33 days earlier
+screen:
+  folds: stage3               # expanding monthly walk-forward on stage3.test_months (May-Aug 2026)
+  outcomes_known_before: lockbox_start
+  gate:
+    # On at least 3 of the 4 core paths, with the stage5 bootstrap (95%):
+    #  - plus_w1 beats anchored fundamentals (skill CI lower bound > 0), and
+    #  - the placebo's gain over fundamentals vanishes (CI lower bound <= 0).
+    min_paths: 3
+confirm:
+  train_end: 2026-08-31
+  window: {start: 2027-03-01, end: 2027-05-31}
+  earliest_run: 2027-06-02
+cleanup:
+  # If the step is dropped (`ercot-signal side-clean w1 --yes`); registration, report and trial log stay.
+  files: [derived/side_w1_features.jsonl, derived/side_w1_scores.json]
+  dirs: [weather/gefs]
